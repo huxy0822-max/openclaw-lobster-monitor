@@ -19,6 +19,24 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = Number(process.env.PORT ?? 3199);
+const MAX_BODY_BYTES = 1024 * 1024;
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.ico': 'image/x-icon',
+};
+
+const ROUTE_MAP = {
+  '/': '/index.html',
+  '/monitor': '/monitor.html',
+};
 
 function sendJson(response, statusCode, payload) {
   response.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -32,20 +50,24 @@ function sendText(response, statusCode, payload, type = 'text/plain; charset=utf
 
 async function readBody(request) {
   const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of request) {
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_BODY_BYTES) throw new Error('Request body too large.');
     chunks.push(chunk);
   }
   if (chunks.length === 0) return {};
   const raw = Buffer.concat(chunks).toString('utf8');
-  return raw ? JSON.parse(raw) : {};
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error('Invalid JSON in request body.');
+  }
 }
 
 async function serveStatic(response, pathname) {
-  const routeMap = {
-    '/': '/index.html',
-    '/monitor': '/monitor.html',
-  };
-  const target = routeMap[pathname] ?? pathname;
+  const target = ROUTE_MAP[pathname] ?? pathname;
   const filePath = path.join(PUBLIC_DIR, target.replace(/^\/+/, ''));
   const resolved = path.resolve(filePath);
   if (!resolved.startsWith(`${PUBLIC_DIR}${path.sep}`) && resolved !== PUBLIC_DIR) {
@@ -56,20 +78,7 @@ async function serveStatic(response, pathname) {
   try {
     const content = await fs.readFile(resolved);
     const extension = path.extname(resolved).toLowerCase();
-    const type =
-      extension === '.html'
-        ? 'text/html; charset=utf-8'
-        : extension === '.css'
-          ? 'text/css; charset=utf-8'
-          : extension === '.js'
-            ? 'application/javascript; charset=utf-8'
-            : extension === '.png'
-              ? 'image/png'
-              : extension === '.jpg' || extension === '.jpeg'
-                ? 'image/jpeg'
-                : extension === '.svg'
-                  ? 'image/svg+xml'
-            : 'application/octet-stream';
+    const type = MIME_TYPES[extension] ?? 'application/octet-stream';
     sendText(response, 200, content, type);
   } catch {
     sendText(response, 404, 'Not found');
